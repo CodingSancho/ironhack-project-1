@@ -1,155 +1,196 @@
-<!-- © 2024 | Ironhack -->
+# Multi-Stack Voting App on AWS
 
----
+This project deploys the classic multi-service voting application with Terraform, Ansible, Docker, and AWS EC2.
 
-# Multi-Stack Voting Application
+Users vote in a Python web app, votes are queued in Redis, a .NET worker writes them to PostgreSQL, and a Node.js results app shows the live tally. The repository also includes a local Docker Compose setup for running the stack without AWS.
 
-**Welcome to your DevOps practice project!** This repository hosts a multi-stack voting application composed of several services, each implemented in a different language and technology stack. The goal is to help you gain experience with containerization, orchestration, and running a distributed set of services—both individually and as part of a unified system.
+## Architecture
 
-This application, while simple, uses multiple components commonly found in modern distributed architectures, giving you hands-on practice in connecting services, handling containers, and working with basic infrastructure automation.
+```text
+Internet
+   |
+   v
+Instance A: public subnet
+  - Vote app   -> http://PUBLIC_IP:5000
+  - Result app -> http://PUBLIC_IP
+  - Bastion host for private instances
+   |
+   +--> Instance B: private subnet
+   |      - Redis
+   |      - Worker
+   |
+   +--> Instance C: private subnet
+          - PostgreSQL
+```
 
-## Application Overview
+## Services
 
-The voting application includes:
+| Service | Tech | Role |
+| --- | --- | --- |
+| Vote | Python / Flask | Web UI for casting votes |
+| Redis | Redis | Temporary vote queue |
+| Worker | .NET | Moves votes from Redis into PostgreSQL |
+| PostgreSQL | Postgres | Persistent vote storage |
+| Result | Node.js / Express | Web UI for viewing results |
 
-- **Vote (Python)**: A Python Flask-based web application where users can vote between two options.
-- **Redis (in-memory queue)**: Collects incoming votes and temporarily stores them.
-- **Worker (.NET)**: A .NET 7.0-based service that consumes votes from Redis and persists them into a database.
-- **Postgres (Database)**: Stores votes for long-term persistence.
-- **Result (Node.js)**: A Node.js/Express web application that displays the vote counts in real time.
+## Repository Layout
 
-### Why This Setup?
+```text
+.
+|-- ansible/              # Server configuration and container deployment
+|-- healthchecks/         # Docker Compose healthcheck scripts
+|-- result/               # Result web app
+|-- terraform/            # AWS infrastructure
+|-- vote/                 # Voting web app
+|-- worker/               # Vote-processing worker
+|-- docker-compose.yml    # Local Docker Compose stack
+`-- README.md
+```
 
-The goal is to introduce you to a variety of languages, tools, and frameworks in one place. This is **not** a perfect production design. Instead, it’s intentionally diverse to help you:
+## Prerequisites
 
-- Work with multiple runtimes and languages (Python, Node.js, .NET).
-- Interact with services like Redis and Postgres.
-- Containerize applications using Docker.
-- Use Docker Compose to orchestrate and manage multiple services together.
+Install and configure:
 
-By dealing with this “messy” environment, you’ll build real-world problem-solving skills. After this project, you should feel more confident tackling more complex deployments and troubleshooting issues in containerized, multi-service setups.
+- AWS CLI credentials with permission to create EC2, VPC, IAM, Elastic IP, and security group resources
+- Terraform
+- Ansible
+- Docker, for local runs or for building/publishing app images
+- An EC2 key pair in AWS matching `terraform/variables.tf`
+- The matching private key available locally, currently expected at `~/.ssh/viktor-useast1-dvft.pem`
 
----
+The default Terraform region is `us-east-1`.
 
-## How to Run Each Component
+## Deploy to AWS
 
-### Running the Vote Service (Python) Locally (No Docker)
+From the repository root:
 
-1. Ensure you have Python 3.10+ installed.
-2. Navigate to the `vote` directory:
-   ```bash
-   cd vote
-   pip install -r requirements.txt
-   python app.py
-   ```
-   Access the vote interface at [http://localhost:5000](http://localhost:5000).
+```bash
+cd terraform
+terraform init
+terraform apply
+```
 
-### Running Redis Locally (No Docker)
+Terraform creates the VPC, subnets, EC2 instances, security groups, Elastic IP, and Ansible connection files.
 
-1. Install Redis on your system ([https://redis.io/docs/getting-started/](https://redis.io/docs/getting-started/)).
-2. Start Redis:
-   ```bash
-   redis-server
-   ```
-   Redis will be available at `localhost:6379`.
+After Terraform finishes, deploy the application containers:
 
-### Running the Worker (C#/.NET) Locally (No Docker)
+```bash
+cd ../ansible
+ansible-playbook site.yml
+```
 
-1. Ensure .NET 7.0 SDK is installed.
-2. Navigate to `worker`:
-   ```bash
-   cd worker
-   dotnet restore
-   dotnet run
-   ```
-   The worker will attempt to connect to Redis and Postgres when available.
+The Ansible playbook runs in this order:
 
-### Running Postgres Locally (No Docker)
+1. Install Docker on all instances
+2. Configure CloudWatch support
+3. Start PostgreSQL on the database instance
+4. Start Redis and the worker on the backend instance
+5. Start the Vote and Result apps on the frontend instance
 
-1. Install Postgres from [https://www.postgresql.org/download/](https://www.postgresql.org/download/).
-2. Start Postgres, note the username and password (default `postgres`/`postgres`):
-   ```bash
-   # On many systems, Postgres runs as a service once installed.
-   ```
-   Postgres will be available at `localhost:5432`.
+## Application URLs
 
-### Running the Result Service (Node.js) Locally (No Docker)
+Get the public IP from Terraform:
 
-1. Ensure Node.js 18+ is installed.
-2. Navigate to `result`:
-   ```bash
-   cd result
-   npm install
-   node server.js
-   ```
-   Access the results interface at [http://localhost:4000](http://localhost:4000).
+```bash
+cd terraform
+terraform output -raw instance_a_public_ip
+```
 
-**Note:** To get the entire system working end-to-end (i.e., votes flowing through Redis, processed by the worker, stored in Postgres, and displayed by the result app), you’ll need to ensure each component is running and that connection strings or environment variables point to the correct services.
+Then open:
 
----
+```text
+Vote app:   http://<instance_a_public_ip>:5000
+Result app: http://<instance_a_public_ip>
+```
 
-## Running the Entire Stack in Docker
+## Useful Terraform Outputs
 
-### Building and Running Individual Services
+```bash
+terraform output
+```
 
-You can build each service with Docker and run them individually:
+Available outputs include:
 
-- **Vote (Python)**:
-  ```bash
-  docker build -t myorg/vote:latest ./vote
-  docker run --name vote -p 8080:80 myorg/vote:latest
-  ```
-  Visit [http://localhost:8080](http://localhost:8080).
+- `instance_a_public_ip`: public IP for Vote, Result, and bastion access
+- `instance_b_private_ip`: private IP for Redis and Worker
+- `instance_c_private_ip`: private IP for PostgreSQL
+- `ssh_bastion_command`: SSH command for Instance A
+- `ssh_to_b_via_bastion`: SSH command for Instance B from the bastion
+- `ssh_to_c_via_bastion`: SSH command for Instance C from the bastion
 
-- **Redis** (official image, no build needed):
-  ```bash
-  docker run --name redis -p 6379:6379 redis:alpine
-  ```
+## Local Docker Run
 
-- **Worker (.NET)**:
-  ```bash
-  docker build -t myorg/worker:latest ./worker
-  docker run --name worker myorg/worker:latest
-  ```
-  
-- **Postgres**:
-  ```bash
-  docker run --name db -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:15-alpine
-  ```
-
-- **Result (Node.js)**:
-  ```bash
-  docker build -t myorg/result:latest ./result
-  docker run --name result -p 8081:80 myorg/result:latest
-  ```
-  Visit [http://localhost:8081](http://localhost:8081).
-
-### Using Docker Compose
-
-The easiest way to run the entire stack is via Docker Compose. From the project root directory:
+To run the whole stack locally:
 
 ```bash
 docker compose up
 ```
 
-This will:
+Local URLs:
 
-- Build and run the vote, worker, and result services.
-- Run Redis and Postgres from their official images.
-- Set up networks, volumes, and environment variables so all services can communicate.
-
-Visit [http://localhost:8080](http://localhost:8080) to vote and [http://localhost:8081](http://localhost:8081) to see results.
-
----
-
-## Notes on Platforms (arm64 vs amd64)
-
-If you’re on an arm64 machine (e.g., Apple Silicon M1/M2) and encounter issues with images or dependencies that assume amd64, you can use Docker `buildx`:
-
-```bash
-docker buildx build --platform linux/amd64 -t myorg/worker:latest ./worker
+```text
+Vote app:   http://localhost:8080
+Result app: http://localhost:8081
 ```
 
-This ensures the image is built for the desired platform.
+Stop the stack with:
 
----
+```bash
+docker compose down
+```
+
+To remove the local database volume too:
+
+```bash
+docker compose down -v
+```
+
+## Configuration Notes
+
+Terraform defaults live in `terraform/variables.tf`. The most commonly changed values are:
+
+- `region`
+- `availability_zone`
+- `key_name`
+- `ami_id`
+- `instance_type`
+- `owner`
+
+Ansible inventory uses host aliases generated by Terraform:
+
+- `frontend`
+- `backend`
+- `db`
+
+Connection settings are in `ansible/ansible.cfg`, and Terraform generates `ansible/ssh_config` plus `ansible/group_vars/all/vars.yml`.
+
+## Cleanup
+
+To destroy the AWS infrastructure:
+
+```bash
+cd terraform
+terraform destroy
+```
+
+This removes the AWS resources managed by Terraform. Local files generated for Ansible may remain in the repository working tree.
+
+## Troubleshooting
+
+If Ansible cannot connect, confirm that:
+
+- `terraform apply` completed successfully
+- `ansible/ssh_config` exists
+- Your private key path matches the `IdentityFile` in `ansible/ssh_config`
+- The key file has strict permissions, for example `chmod 600 ~/.ssh/viktor-useast1-dvft.pem`
+- You can SSH to the frontend host using the `ssh_bastion_command` Terraform output
+
+If the web pages do not load, check that:
+
+- The frontend security group allows ports `80` and `5000`
+- The containers are running on Instance A
+- You are using the current `instance_a_public_ip` Terraform output
+
+## Project Goal
+
+This project is a DevOps practice deployment for a distributed application. It demonstrates infrastructure provisioning, private networking, bastion-based access, configuration management, container deployment, and basic service-to-service communication across multiple hosts.

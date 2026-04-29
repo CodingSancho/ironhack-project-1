@@ -3,11 +3,6 @@
   hosts: backend
   become: true
 
-  vars:
-    db_host: "10.0.3.18"
-    db_user: "postgres"
-    db_password: "postgres"
-    db_name: "postgres"
 
   tasks:
     - name: Pull Redis image
@@ -37,9 +32,10 @@
         image: vitotolantoto/worker:latest
         state: started
         restart_policy: always
+        network_mode: host
         env:
-          REDIS_HOST: "127.0.0.1"       # Redis is on the same instance
-          DATABASE_HOST: "{{ db_host }}"
-          DATABASE_USER: "{{ db_user }}"
-          DATABASE_PASSWORD: "{{ db_password }}"
-          DATABASE_NAME: "{{ db_name }}"
+          REDIS_HOST: "127.0.0.1"
+          DB_HOST: "{{ db_host }}"
+          DB_USERNAME: "{{ db_user }}"
+          DB_PASSWORD: "{{ db_password }}"
+          DB_NAME: "{{ db_name }}"

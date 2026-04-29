@@ -3,12 +3,6 @@
   hosts: frontend
   become: true
 
-  vars:
-    redis_host: "10.0.2.188"    # Instance B private IP
-    db_host: "10.0.3.18"        # Instance C private IP
-    db_user: "postgres"
-    db_password: "postgres"
-    db_name: "votes"
 
   tasks:
     - name: Pull Vote image
